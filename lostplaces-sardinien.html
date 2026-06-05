@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#16213e" />
+  <title>Lostplaces Sardinien</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    html, body { height:100%; margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    *, *::before, *::after { box-sizing:inherit; }
+    body { font-family:-apple-system,'Segoe UI',Arial,sans-serif; background:#1a1a2e; color:#e0e0e0; display:flex; flex-direction:column; height:100dvh; overflow:hidden; }
+
+    /* ── Header ── */
+    header { flex-shrink:0; background:linear-gradient(135deg,#16213e,#0f3460); padding:12px 16px; padding-top:max(12px, env(safe-area-inset-top)); border-bottom:2px solid #e94560; display:flex; align-items:center; gap:12px; }
+    header .skull { font-size:24px; }
+    header h1 { font-size:18px; font-weight:700; color:#fff; letter-spacing:1px; margin:0; }
+    header p  { font-size:11px; color:#aaa; margin:2px 0 0; }
+    header .badge { margin-left:auto; background:#e94560; color:#fff; border-radius:20px; padding:4px 12px; font-size:12px; font-weight:600; white-space:nowrap; flex-shrink:0; }
+
+    /* ── Standort-Button (oben links auf Karte) ── */
+    .btn-locate {
+      position:absolute; top:14px; left:14px; z-index:500;
+      width:42px; height:42px; border-radius:10px;
+      background:rgba(12,18,38,.93); border:1px solid #1e3a6e;
+      color:#4285f4; font-size:20px; cursor:pointer;
+      display:flex; align-items:center; justify-content:center;
+      box-shadow:0 2px 8px rgba(0,0,0,.4);
+      transition:background .2s;
+      -webkit-user-select:none; user-select:none;
+    }
+    .btn-locate:active { background:rgba(66,133,244,.2); }
+    .btn-locate.locating { animation:pulse 1s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+    /* ── Desktop Layout ── */
+    .main { flex:1; display:flex; min-height:0; overflow:hidden; }
+    .sidebar { width:300px; flex-shrink:0; background:#16213e; display:flex; flex-direction:column; border-right:1px solid #0f3460; overflow:hidden; }
+    .sidebar-title { flex-shrink:0; padding:10px 14px; font-size:10px; text-transform:uppercase; letter-spacing:2px; color:#e94560; font-weight:700; border-bottom:1px solid #0f3460; background:#0f1629; }
+    #place-list { overflow-y:auto; flex:1; -webkit-overflow-scrolling:touch; }
+    #place-list::-webkit-scrollbar { width:4px; }
+    #place-list::-webkit-scrollbar-track { background:#0f1629; }
+    #place-list::-webkit-scrollbar-thumb { background:#1e3a6e; border-radius:4px; }
+
+    /* ── Cards ── */
+    .place-card { padding:12px 14px; border-bottom:1px solid #0f3460; cursor:pointer; transition:background .15s; min-height:44px; }
+    .place-card:active { background:#0f3460; }
+    @media (hover:hover) { .place-card:hover { background:#0d2a52; } }
+    .place-card.active { background:#0f3460; }
+    .cat-badge { display:inline-block; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:1px; border-radius:4px; padding:3px 8px; margin-bottom:6px; }
+    .cat-mine    { background:rgba(124,58,237,.13); color:#c4b5fd; border:1px solid rgba(124,58,237,.33); }
+    .cat-ghost   { background:rgba(220,38,38,.13);  color:#fca5a5; border:1px solid rgba(220,38,38,.33); }
+    .cat-factory { background:rgba(217,119,6,.13);  color:#fcd34d; border:1px solid rgba(217,119,6,.33); }
+    .cat-other   { background:rgba(5,150,105,.13);  color:#6ee7b7; border:1px solid rgba(5,150,105,.33); }
+    .place-card h3 { font-size:13px; font-weight:700; color:#fff; margin:0 0 3px; }
+    .place-card .loc { font-size:11px; color:#666; margin-bottom:5px; }
+    .place-card p   { font-size:11px; color:#bbb; line-height:1.5; margin:0 0 6px; }
+    .tags { display:flex; gap:6px; flex-wrap:wrap; }
+    .tag  { font-size:10px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.1); color:#888; border-radius:3px; padding:3px 7px; }
+
+    /* ── Map ── */
+    .map-wrap { flex:1; position:relative; overflow:hidden; min-width:0; }
+    #map { position:absolute; inset:0; }
+
+    /* ── Legend ── */
+    .legend { position:absolute; top:14px; right:14px; z-index:500; background:rgba(12,18,38,.93); border:1px solid #1e3a6e; border-radius:8px; padding:10px 13px; font-size:11px; pointer-events:none; }
+    .legend h4 { font-size:9px; text-transform:uppercase; letter-spacing:1.5px; color:#555; margin:0 0 7px; }
+    .legend-row { display:flex; align-items:center; gap:7px; color:#bbb; margin-bottom:4px; }
+    .legend-dot { width:9px; height:9px; border-radius:50%; flex-shrink:0; }
+
+    /* ── Detail Panel (Desktop) ── */
+    .detail {
+      position:absolute; bottom:20px; left:14px; z-index:500;
+      width:320px; max-height:calc(100% - 40px);
+      background:rgba(10,16,34,.97);
+      border:1px solid rgba(233,69,96,.25);
+      border-radius:10px; padding:15px 15px 12px;
+      display:none; overflow-y:auto;
+      box-shadow:0 6px 28px rgba(0,0,0,.75);
+      -webkit-overflow-scrolling:touch;
+    }
+    .detail::-webkit-scrollbar { width:4px; }
+    .detail::-webkit-scrollbar-thumb { background:#1e3a6e; border-radius:4px; }
+    .detail.show { display:block; }
+    .detail .close { position:absolute; top:9px; right:12px; background:none; border:none; color:#555; font-size:20px; cursor:pointer; padding:4px; min-width:44px; min-height:44px; display:flex; align-items:center; justify-content:center; }
+    .detail .close:active { color:#fff; }
+    .detail .dp-cat { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:1.5px; margin-bottom:6px; }
+    .detail h2  { font-size:15px; color:#fff; margin:0 0 2px; padding-right:24px; line-height:1.3; }
+    .detail .dp-loc  { font-size:10px; color:#555; margin-bottom:8px; }
+    .detail .dp-desc { font-size:12px; color:#bbb; line-height:1.6; margin-bottom:10px; }
+
+    /* ── Photos ── */
+    .dp-photos { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:10px; }
+    .dp-photo { width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:5px; background:#0f1629; border:1px solid #1e3a6e; }
+    .dp-photo-placeholder { width:100%; aspect-ratio:4/3; border-radius:5px; background:#0c1222; border:1px solid #1a2f50; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:4px; color:#333; font-size:10px; }
+    .dp-photo-placeholder span { font-size:22px; }
+
+    /* ── Facts ── */
+    .dp-facts { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:8px; }
+    .fact-box { background:rgba(255,255,255,.03); border:1px solid rgba(255,255,255,.06); border-radius:5px; padding:6px 8px; }
+    .fact-label { font-size:8px; text-transform:uppercase; letter-spacing:1px; color:#555; margin-bottom:1px; }
+    .fact-val   { font-size:11px; color:#ddd; font-weight:600; }
+    .dp-coords  { font-size:9px; color:#333; font-family:monospace; margin-bottom:4px; }
+    .dp-gmaps { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:8px; padding:10px 12px; background:rgba(66,133,244,.15); border:1px solid rgba(66,133,244,.35); border-radius:8px; color:#4285f4; font-size:13px; font-weight:600; text-decoration:none; min-height:44px; }
+    .dp-gmaps:active { background:rgba(66,133,244,.3); }
+
+    /* ── Leaflet popup ── */
+    .leaflet-popup-content-wrapper { background:#16213e !important; border:1px solid rgba(233,69,96,.2) !important; border-radius:8px !important; color:#ddd !important; box-shadow:0 4px 16px rgba(0,0,0,.6) !important; }
+    .leaflet-popup-tip { background:#16213e !important; }
+    .leaflet-popup-content { margin:10px 14px !important; }
+    .leaflet-popup-content b { display:block; color:#fff; font-size:14px; margin-bottom:3px; }
+    .leaflet-popup-content span { font-size:12px; color:#777; }
+
+    /* ── Mobile: Bottom-Sheet Layout ── */
+    @media (max-width: 640px) {
+      header h1 { font-size:15px; }
+      header p  { display:none; }
+      header .skull { font-size:20px; }
+
+      .main { flex-direction:column; }
+
+      /* Karte nimmt oben ~55% ein */
+      .map-wrap { flex:none; height:55dvh; width:100%; }
+
+      /* Sidebar wird zum scrollbaren Bottom-Sheet */
+      .sidebar {
+        width:100%; flex:1;
+        border-right:none;
+        border-top:2px solid #e94560;
+        flex-direction:column;
+      }
+      #place-list { overflow-y:auto; -webkit-overflow-scrolling:touch; }
+
+      /* Legende: kleiner, oben rechts */
+      .legend { top:8px; right:8px; padding:7px 10px; font-size:10px; }
+      .legend h4 { display:none; }
+      .legend-row { margin-bottom:3px; }
+      .legend-dot { width:8px; height:8px; }
+
+      /* Standort-Button */
+      .btn-locate { top:8px; left:8px; width:38px; height:38px; font-size:18px; }
+
+      /* Detail-Panel: volle Breite, von unten */
+      .detail {
+        position:fixed; bottom:0; left:0; right:0; z-index:1000;
+        width:100%; max-height:80dvh;
+        border-radius:16px 16px 0 0;
+        border:none; border-top:2px solid rgba(233,69,96,.4);
+        padding:16px 16px max(16px, env(safe-area-inset-bottom));
+      }
+      .detail h2 { font-size:16px; }
+      .detail .dp-desc { font-size:12px; }
+      .dp-gmaps { font-size:14px; padding:12px; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <span class="skull">💀</span>
+  <div>
+    <h1>LOSTPLACES SARDINIEN</h1>
+    <p>Verlassene Orte &amp; urbane Erkundung</p>
+  </div>
+  <div class="badge">80 Orte</div>
+</header>
+
+<div class="main">
+  <div class="sidebar">
+    <div class="sidebar-title">Alle Lostplaces</div>
+    <div id="place-list"></div>
+  </div>
+
+  <div class="map-wrap">
+    <div id="map"></div>
+
+    <button class="btn-locate" id="btn-locate" onclick="locateMe()" title="Meinen Standort anzeigen">📍</button>
+
+    <div class="legend">
+      <h4>Kategorie</h4>
+      <div class="legend-row"><div class="legend-dot" style="background:#7c3aed"></div> Verlassene Mine</div>
+      <div class="legend-row"><div class="legend-dot" style="background:#dc2626"></div> Geisterstadt</div>
+      <div class="legend-row"><div class="legend-dot" style="background:#d97706"></div> Fabrik / Industrie</div>
+      <div class="legend-row"><div class="legend-dot" style="background:#059669"></div> Sonstiges</div>
+    </div>
+
+    <div class="detail" id="detail">
+      <button class="close" onclick="closeDetail()">✕</button>
+      <div class="dp-cat" id="dp-cat"></div>
+      <h2 id="dp-name"></h2>
+      <div class="dp-loc" id="dp-loc"></div>
+      <div class="dp-photos" id="dp-photos"></div>
+      <div class="dp-desc" id="dp-desc"></div>
+      <div class="dp-facts" id="dp-facts"></div>
+      <div class="dp-coords" id="dp-coords"></div>
+      <a class="dp-gmaps" id="dp-gmaps" href="#" target="_blank" rel="noopener">
+        🗺 In Google Maps öffnen
+      </a>
+    </div>
+  </div>
+</div>
+
+<script>
+const CAT_COLORS = { mine:'#7c3aed', ghost:'#dc2626', factory:'#d97706', other:'#059669' };
+const CAT_EMOJI  = { mine:'⛏', ghost:'👻', factory:'🏭', other:'🔍' };
+const CAT_LABEL  = { mine:'Verlassene Mine', ghost:'Geisterstadt', factory:'Fabrik / Industrie', other:'Sonstiges' };
+
+// wiki = Wikimedia Commons category name for image search
+const places = [
+  { id:1,  name:"Gairo Vecchia", cat:"ghost", loc:"Ogliastra, Nuoro", lat:39.8572, lng:9.5203,
+    wiki:"Gairo Vecchio",
+    desc:"Eines der bekanntesten Geisterdörfer Sardiniens. Nach verheerenden Überschwemmungen mussten die Einwohner das Dorf 1963 endgültig verlassen. Steinerne Häuserruinen, Kirchenreste und verwachsene Gassen sind noch gut erhalten.",
+    facts:{"Verlassen":"1963","Grund":"Überschwemmungen","Zustand":"Begehbar","Eintritt":"Kostenlos"} },
+
+  { id:2,  name:"Miniera dell'Argentiera", cat:"mine", loc:"Argentiera, Sassari", lat:40.7536, lng:8.1494,
+    wiki:"Argentiera, Sassari",
+    desc:"Ehemals größte Silber- und Bleimine Sardiniens, seit der Römerzeit ausgebeutet. Das gesamte Minendorf wurde 1963 aufgegeben. Fabrikgebäude und Arbeiterwohnungen stehen noch – inzwischen mit Streetart belebt.",
+    facts:{"Verlassen":"1963","Betrieb":"Römerzeit–1963","Rohstoff":"Silber, Blei","Eintritt":"Kostenlos"} },
+
+  { id:3,  name:"Laveria Brassey (Naracauli)", cat:"mine", loc:"Arbus, Medio Campidano", lat:39.5350, lng:8.6320,
+    wiki:"Naracauli",
+    desc:"Um 1900 von Lord Thomas Brassey erbaute Erzaufbereitungsanlage nahe der Costa Verde. Zinkerze wurden hier gewaschen und getrennt. Seit den 1970ern verlassen – in die Dünenlandschaft eingebettete Ruinen.",
+    facts:{"Verlassen":"1970er","Betrieb":"1900–1970","Rohstoff":"Zink, Silber","Eintritt":"Kostenlos"} },
+
+  { id:4,  name:"Miniera di Montevecchio", cat:"mine", loc:"Guspini, Medio Campidano", lat:39.5581, lng:8.6847,
+    wiki:"Miniera di Montevecchio",
+    desc:"Ehemals größte Blei- und Zinkmine Europas, Betrieb von 1848 bis 1991. Umfassendes Industriedenkmal mit Fabrikhallen, Arbeitersiedlung und historischem Maschinenpark. Teil des Geopark Sardinien.",
+    facts:{"Verlassen":"1991","Betrieb":"1848–1991","Rohstoff":"Blei, Zink","Eintritt":"Führungen mögl."} },
+
+  { id:5,  name:"Alba Cementi – Zementwerk", cat:"factory", loc:"Porto Torres, Sassari", lat:40.8350, lng:8.3950,
+    wiki:"Porto Torres",
+    desc:"Mächtiges Zementwerk mit Brutalist-Architektur, 1957 eröffnet und 1983 geschlossen. Riesige Betonwürfel und drei monumentale Lagerhallen – ein Mekka für Fotografen und Urbex-Enthusiasten.",
+    facts:{"Verlassen":"1983","Eröffnet":"1957","Architekt":"Aldo L. Rizzo","Typ":"Zementwerk"} },
+
+  { id:6,  name:"Porto Torres Industriegebiet", cat:"factory", loc:"Porto Torres, Sassari", lat:40.8280, lng:8.4120,
+    wiki:"Porto Torres industrial area",
+    desc:"Ausgedehntes Industriegelände mit dutzenden verlassenen Fabrikgebäuden und Chemiewerken – heute eine Geisterstadt in der Stadt. Atmosphärisch und weitläufig, ideal für ausgedehnte Urbex-Touren.",
+    facts:{"Status":"Teils verlassen","Typ":"Industriekomplex","Gefahr":"Mittel","Zugang":"Eingeschränkt"} },
+
+  { id:7,  name:"Miniera di Buggerru", cat:"mine", loc:"Buggerru, Sulcis-Iglesiente", lat:39.4027, lng:8.3993,
+    wiki:"Buggerru",
+    desc:"Historische Blei- und Zinkmine aus dem späten 19. Jahrhundert. Überreste des Bergarbeiterdorfes, Krankenhaus und die berühmte Laveria La Marmora sind noch vorhanden.",
+    facts:{"Verlassen":"1960er","Betrieb":"1870–1960","Rohstoff":"Blei, Zink","Eintritt":"Teils frei"} },
+
+  { id:8,  name:"Verlassener Radiosender Tempio", cat:"other", loc:"Tempio Pausania, Olbia-Tempio", lat:40.9000, lng:9.1200,
+    wiki:"Tempio Pausania",
+    desc:"Auf einem Berggipfel gelegener, aufgegebener Radiosender. Verwitterte Sendemasten, technische Anlagen und zerfallende Gebäude in einem unberührten Waldgebiet mit Panoramablick über Gallura.",
+    facts:{"Typ":"Radiosender","Lage":"Berggipfel","Zustand":"Verfallen","Schwierigkeit":"Leicht"} },
+
+  { id:9,  name:"Osilo Staudamm", cat:"other", loc:"Osilo, Sassari", lat:40.7326, lng:8.6715,
+    wiki:"Osilo",
+    desc:"Historischer Staudamm aus dem Jahr 1878, gebaut zur Wasserversorgung aus dem Bunnari-Fluss. Versteckt in einem malerischen Tal nahe Sassari – wenig bekannt, selten besucht.",
+    facts:{"Gebaut":"1878","Typ":"Staudamm","Zustand":"Ruine","Bekanntheit":"Geheimtipp"} },
+
+  { id:10, name:"Verlassenes Einkaufszentrum", cat:"other", loc:"Sassari, Nordküste", lat:40.7260, lng:8.5580,
+    wiki:"Sassari",
+    desc:"Verlassenes Einkaufszentrum nahe der Küste, einst beliebter Treffpunkt. Leerstehende Ladenzeilen, verblasste Werbeschilder und ein gespenstisch leerer Parkplatz.",
+    facts:{"Typ":"Shoppingcenter","Dekade":"1980er","Zustand":"Leerstand","Zugang":"Offen"} },
+
+  { id:11, name:"Ingurtosu – Bergbaudorf", cat:"mine", loc:"Arbus, Costa Verde", lat:39.5570, lng:8.5750,
+    wiki:"Ingurtosu",
+    desc:"Ehemals bedeutendes Blei- und Silberbergwerk im Tal Is Animas. Das verfallene Dorf beherbergt die neogotische Burgruine des Direktionsgebäudes (il Castello), Arbeiterwohnungen und die Santa-Barbara-Kirche von 1916.",
+    facts:{"Verlassen":"1970er","Betrieb":"1870–1968","Rohstoff":"Blei, Silber","Zustand":"Ruine"} },
+
+  { id:12, name:"Miniera di Monteponi", cat:"mine", loc:"Iglesias, Sulcis-Iglesiente", lat:39.3004, lng:8.5094,
+    wiki:"Monteponi mine",
+    desc:"Historische Mine westlich von Iglesias mit Anfängen im 14. Jahrhundert, industriellem Abbau ab 1850 und Schließung 1992. Imposante Industriebauten, Schächte und Maschinenhallen sind noch erhalten.",
+    facts:{"Verlassen":"1992","Betrieb":"1324–1992","Rohstoff":"Blei, Zink, Silber","Eintritt":"Museum"} },
+
+  { id:13, name:"Porto Flavia – Minenhafen", cat:"mine", loc:"Masua, Iglesias", lat:39.3730, lng:8.4320,
+    wiki:"Porto Flavia",
+    desc:"Spektakulärer 600 m langer Tunnel direkt ins Felskliff gesprengt, um Erz auf Schiffe zu verladen – ein Meisterwerk der Ingenieurskunst von 1924. Heute Museumsort mit atemberaubender Aussicht.",
+    facts:{"Erbaut":"1924","Länge":"600 m","Rohstoff":"Blei, Zink","Eintritt":"Führungen"} },
+
+  { id:14, name:"Laveria Lamarmora – Nebida", cat:"mine", loc:"Nebida, Iglesias", lat:39.3880, lng:8.4270,
+    wiki:"Nebida",
+    desc:"Alte Erzwaschanlage aus dem Jahr 1897, die seit den 1930er Jahren stillsteht. Frauen wuschen und sortierten hier das Erz. Die Ruine thront auf einem Felsvorsprung mit Blick auf den Pan di Zucchero.",
+    facts:{"Verlassen":"1930er","Betrieb":"1897–1930","Rohstoff":"Zink","Zustand":"Ruine"} },
+
+  { id:15, name:"Osini Vecchio", cat:"ghost", loc:"Osini, Ogliastra", lat:39.8750, lng:9.5380,
+    wiki:"Osini",
+    desc:"Geisterdorf, das nach der Flut 1951 aufgegeben wurde. Steinerne Ruinen hängen dramatisch am Hang. Das neue Osini liegt wenige Kilometer entfernt. Besonders atmosphärisch bei Nebel.",
+    facts:{"Verlassen":"1951","Grund":"Überschwemmung","Region":"Ogliastra","Zustand":"Ruine"} },
+
+  { id:16, name:"Rebeccu – Mittelalterliches Geisterdorf", cat:"ghost", loc:"Bonorva, Sassari", lat:40.4230, lng:8.9720,
+    wiki:"Rebeccu",
+    desc:"Mittelalterliches Dorf mit etwa 30 Häusern, einst seit dem Jahr 1300 bewohnt. Malaria und Abwanderung entvölkerten den Ort. Umgeben von Legenden – darunter der Fluch einer Prinzessin.",
+    facts:{"Verlassen":"ca. 1900","Ursprung":"um 1300","Region":"Sassari","Besonderheit":"Legende"} },
+
+  { id:17, name:"Lollove – Fast leeres Dorf", cat:"ghost", loc:"Nuoro, Barbagia", lat:40.2890, lng:9.3440,
+    wiki:"Lollove",
+    desc:"Eines der kleinsten und geheimnisvollsten Dörfer Sardiniens. Kaum bewohnt, von alten Sagen umrankt. Steinerne Gassen, verlassene Häuser und eine alte Kirche verströmen gespenstische Stille.",
+    facts:{"Einwohner":"< 10","Region":"Nuoro","Zustand":"Fast leer","Charakter":"Geheimtipp"} },
+
+  { id:18, name:"Santa Chiara – Arbeiterdorf", cat:"ghost", loc:"Oristano, Tirso-Tal", lat:39.9810, lng:8.9140,
+    wiki:"Oristano",
+    desc:"Eigens für Arbeiter am Tirso-Staudamm errichtetes Dorf, nach Bau eines zweiten Stausees vollständig aufgegeben. Komplett erhaltene Dorfstruktur mit Schule, Kirche und Wohnhäusern – alles verwaist.",
+    facts:{"Verlassen":"1950er","Typ":"Arbeiterdorf","Anlass":"Staudammbau","Zustand":"Intact"} },
+
+  { id:19, name:"Villaggio Taloro", cat:"ghost", loc:"Gavoi, Nuoro", lat:40.1560, lng:9.1750,
+    wiki:"Gavoi",
+    desc:"Arbeiterdorf am Taloro-Stausee, in den 1960ern errichtet und Mitte der 1990er sukzessive verlassen. Kompakte Häuserzeilen, eine Kapelle und ein Spielplatz – alles still.",
+    facts:{"Verlassen":"1990er","Typ":"Arbeiterdorf","Anlass":"Staudammbau","Zustand":"Leerstand"} },
+
+  { id:20, name:"Miniera di Rosas", cat:"mine", loc:"Narcao, Sulcis", lat:39.1790, lng:8.7870,
+    wiki:"Narcao",
+    desc:"Historisches Bergbauzentrum im Sulcis mit Betrieb vom 18. bis ins 20. Jahrhundert. Überreste von Schmelzanlagen, Arbeiterwohnungen und Erzverarbeitungsanlagen. Teil des Geopark Sardinien.",
+    facts:{"Verlassen":"1960er","Betrieb":"1700er–1960","Rohstoff":"Blei, Zink","Eintritt":"Teilweise"} },
+
+  { id:21, name:"Miniera di Malacalzetta", cat:"mine", loc:"Fluminimaggiore, Sulcis", lat:39.4350, lng:8.5010,
+    wiki:"Fluminimaggiore",
+    desc:"Kaum bekannte Mine im Sulcis-Iglesiente mit alten Abraumhalden, verwitterten Fördertürmen und zerfallenen Arbeiterbaracken. Schwer zugänglich – ein Geheimtipp für Hardcore-Urbexer.",
+    facts:{"Verlassen":"1960er","Bekanntheit":"Sehr gering","Zugang":"Schwer","Typ":"Bleimine"} },
+
+  { id:22, name:"Villaggio Asproni", cat:"mine", loc:"Iglesias, Sulcis", lat:39.3200, lng:8.5300,
+    wiki:"Iglesias, Sardinia",
+    desc:"1870 von Ingenieur Giorgio Asproni gegründetes Bergarbeiterdorf. Charakteristische Häuserzeilen, eine Kirche und Verwaltungsgebäude stehen noch – alles verlassen und der Natur überlassen.",
+    facts:{"Gegründet":"1870","Verlassen":"1960er","Typ":"Bergarbeiterdorf","Zustand":"Ruine"} },
+
+  { id:23, name:"Ex Ospedale Marino – Alghero", cat:"other", loc:"Alghero, Sassari", lat:40.5540, lng:8.3050,
+    wiki:"Alghero",
+    desc:"Ehemaliges Meeresklimakrankenhaus aus den 1930er Jahren direkt am Meer, gebaut im rationalistischen Stil des Faschismus. Lange Zeit verlassen – Trakts mit abblätternden Fresken und überwucherten Innenhöfen.",
+    facts:{"Erbaut":"1930er","Stil":"Rationalism","Typ":"Krankenhaus","Zustand":"Teils restauriert"} },
+
+  { id:24, name:"Militäranlage Capo Caccia", cat:"other", loc:"Capo Caccia, Alghero", lat:40.5680, lng:8.1570,
+    wiki:"Capo Caccia",
+    desc:"Verlassene Militärstellungen aus dem Zweiten Weltkrieg auf den Klippen von Capo Caccia. Bunker, Kanonenstellungen und unterirdische Gänge direkt über dem Naturschutzgebiet.",
+    facts:{"Epoche":"WW2","Typ":"Militäranlage","Lage":"Klippe","Zustand":"Ruine"} },
+
+  { id:25, name:"Ex Base USAF – Decimomannu", cat:"other", loc:"Decimomannu, Cagliari", lat:39.3540, lng:8.9720,
+    wiki:"Decimomannu Air Base",
+    desc:"Teile des ehemaligen US-Militärflugplatzes, nach dem Kalten Krieg sukzessive aufgegeben. Verlassene Hangars, Treibstoffdepots und Kasernengebäude – ein Stück Kalter-Krieg-Geschichte.",
+    facts:{"Typ":"Militärbasis","Betreiber":"USA/NATO","Verlassen":"1990er","Eintritt":"Gesperrt"} },
+
+  { id:26, name:"Villaggio Operaio Carbonia", cat:"ghost", loc:"Carbonia, Sulcis", lat:39.1650, lng:8.5220,
+    wiki:"Carbonia",
+    desc:"Teile der unter Mussolini 1938 gegründeten Bergbaustadt Carbonia stehen leer. Typische Siedlungsarchitektur, verlassene Arbeiterwohnhäuser und Industriegebäude erzählen von faschistischer Modernisierung.",
+    facts:{"Gegründet":"1938","Typ":"Arbeitersiedlung","Stil":"Faschistisch","Zustand":"Teils leer"} },
+
+  { id:27, name:"Miniera di Genna Luas", cat:"mine", loc:"Villacidro, Medio Campidano", lat:39.4560, lng:8.7320,
+    wiki:"Villacidro",
+    desc:"Verlassene Blei-Zink-Mine in den Hügeln des Campidano. Alte Förderschächte, Erzwaschanlagen und zerfallene Aufsehergebäude im Macchia-Gestrüpp – kaum dokumentiert.",
+    facts:{"Verlassen":"1960er","Rohstoff":"Blei, Zink","Bekanntheit":"Gering","Zustand":"Ruine"} },
+
+  { id:28, name:"Ex Colonia Marina – Arbus", cat:"other", loc:"Arbus, Costa Verde", lat:39.5330, lng:8.5960,
+    wiki:"Arbus",
+    desc:"Verlassene Ferienkolonie für Arbeiterkinder aus dem 20. Jahrhundert, direkt hinter den Dünen der Costa Verde. Weitläufige Gebäudekomplexe mit Schlafsälen und Sportanlagen – alles leer.",
+    facts:{"Typ":"Ferienkolonie","Dekade":"1950er","Zustand":"Verfallen","Lage":"Küstennähe"} },
+
+  { id:29, name:"Verlassene Farmen – Orroli", cat:"other", loc:"Orroli, Cagliari", lat:39.6750, lng:9.0940,
+    wiki:"Orroli",
+    desc:"Rund um den Nuraghe Arrubiu verlassene Schaffarmen (Tanche) aus dem 19. und frühen 20. Jahrhundert. Verfallene Steinhäuser, Schafpferche und Zisternen im einsamen Hinterland.",
+    facts:{"Typ":"Verlassene Farmen","Epoche":"19./20. Jh.","Region":"Ogliastra","Zustand":"Ruine"} },
+
+  { id:30, name:"Ex Sanatorio – Nuoro", cat:"other", loc:"Nuoro, Barbagia", lat:40.3200, lng:9.3300,
+    wiki:"Nuoro",
+    desc:"Verlassenes Tuberkulose-Sanatorium aus den 1930er Jahren auf einem Hügel über Nuoro. Lange Krankenzimmerflure, verfallene Operationssäle und ein verwilderter Park.",
+    facts:{"Erbaut":"1930er","Typ":"Sanatorium","Krankheit":"Tuberkulose","Zustand":"Verlassen"} },
+
+  { id:31, name:"Miniera Perd'e Pibera", cat:"mine", loc:"Gonnosfanadiga, Campidano", lat:39.4980, lng:8.6690,
+    wiki:"Gonnosfanadiga",
+    desc:"Verlassener Bergbaukomplex mit alten Schachtanlagen und einer gut erhaltenen Laveria. Teil des Geo-Mining-Parks. Liegt inmitten der sardischen Hügellandschaft.",
+    facts:{"Verlassen":"1970er","Rohstoff":"Blei, Zink","Park":"Geopark Sardinien","Zustand":"Ruine"} },
+
+  { id:32, name:"Miniera di Serbariu", cat:"mine", loc:"Carbonia, Sulcis", lat:39.1770, lng:8.5170,
+    wiki:"Carbonia",
+    desc:"Ehemalige Kohlenmine direkt in der Stadt Carbonia, heute teils Museum. Fördertürme, Lokomotiv-Schuppen und Stolleneingänge stehen noch. Einziges Kohlebergwerk Sardiniens.",
+    facts:{"Verlassen":"1971","Betrieb":"1938–1971","Rohstoff":"Kohle","Eintritt":"Museum"} },
+
+  { id:33, name:"Ex Stabilimento EFIM – Ottana", cat:"factory", loc:"Ottana, Nuoro", lat:40.2330, lng:9.0430,
+    wiki:"Ottana",
+    desc:"Riesige verlassene Chemiefabrik aus den 1970ern, Teil des gescheiterten sardischen Industrialisierungsprogramms. Imposante Betonkonstruktionen, rostige Rohrleitungen und zerfallene Produktionshallen.",
+    facts:{"Verlassen":"1990er","Typ":"Chemiefabrik","Epoche":"1970er","Größe":"Weitläufig"} },
+
+  { id:34, name:"Ex Petrolchimico Porto Torres", cat:"factory", loc:"Porto Torres, Sassari", lat:40.8150, lng:8.3780,
+    wiki:"Porto Torres",
+    desc:"Riesiges Petrochemieareal am Hafen von Porto Torres, in den 1960ern aufgebaut und seither in weiten Teilen aufgegeben. Destillationstürme, Pipelines und Lagersilos.",
+    facts:{"Typ":"Petrochemie","Epoche":"1960er","Zustand":"Teils aktiv","Größe":"Riesig"} },
+
+  { id:35, name:"US Navy Base – La Maddalena", cat:"other", loc:"La Maddalena, Olbia-Tempio", lat:41.2160, lng:9.4070,
+    wiki:"La Maddalena",
+    desc:"Verlassener US-Marine-Stützpunkt, nach dem Abzug der amerikanischen Flotte 2008 aufgegeben. Kasernen, Funktürme und Freizeitanlagen – ein ganzes Stadtquartier steht leer.",
+    facts:{"Verlassen":"2008","Typ":"Marinestützpunkt","Betreiber":"US Navy","Zustand":"Leerstand"} },
+
+  { id:36, name:"Miniera di Masua", cat:"mine", loc:"Masua, Iglesias", lat:39.3810, lng:8.4280,
+    wiki:"Masua",
+    desc:"Großes Bergbaugelände mit spektakulärer Küstenlage. Alte Verladebrücken, Erzrutschen und Industriegebäude hängen direkt über dem türkisblauen Meer – einer der fotogensten Industrieruinen Sardiniens.",
+    facts:{"Verlassen":"1970er","Rohstoff":"Blei, Zink","Lage":"Küste","Fotogenität":"Extrem hoch"} },
+
+  { id:37, name:"Kloster Sorgono – Ruine", cat:"other", loc:"Sorgono, Nuoro", lat:39.9940, lng:9.1050,
+    wiki:"Sorgono",
+    desc:"Verlassene Kirche und Klosteranlage in der Barbagia, aus dem 16. Jahrhundert stammend. Aufgegebene Klosterzellen, ein überwucherter Kreuzgang und eine halb erhaltene Freskenkapelle.",
+    facts:{"Epoche":"16. Jh.","Typ":"Kloster/Kirche","Region":"Barbagia","Zustand":"Ruine"} },
+
+  { id:38, name:"Tonnara di Portoscuso", cat:"other", loc:"Portoscuso, Sulcis", lat:39.2040, lng:8.3760,
+    wiki:"Portoscuso",
+    desc:"Verlassene Thunfisch-Fanganlage (Tonnara) aus dem 19. Jahrhundert. Große Lagerhallen, verfallene Arbeiterquartiere und Anlegestege – Zeugnis der einstigen Bedeutung des Thunfischfangs.",
+    facts:{"Verlassen":"1980er","Typ":"Tonnara","Rohstoff":"Thunfisch","Region":"Sulcis"} },
+
+  { id:39, name:"Miniera di Barraxiutta", cat:"mine", loc:"Domusnovas, Iglesias", lat:39.3260, lng:8.6490,
+    wiki:"Domusnovas",
+    desc:"Verlassene Mine mit einem beeindruckenden Stolleneingang direkt am Flussufer. Hohle Bergkammern, alte Schienen und Erzwagen noch vorhanden. Beliebt bei Höhlenforschern.",
+    facts:{"Typ":"Bleimine","Besonderheit":"Höhlen","Zustand":"Ruine","Zugang":"Schwierig"} },
+
+  { id:40, name:"Ex Cartiera di Foghesu", cat:"factory", loc:"Monastir, Cagliari", lat:39.3720, lng:9.0340,
+    wiki:"Monastir, Sardinia",
+    desc:"Verlassene Papierfabrik aus dem frühen 20. Jahrhundert. Maschinenhallen mit alten Papierpressen, Trockentürme und ein Kanalsystem – alles überwuchert und dem Verfall preisgegeben.",
+    facts:{"Verlassen":"1970er","Typ":"Papierfabrik","Epoche":"1900–1970","Zustand":"Ruine"} },
+
+  { id:41, name:"Miniera di San Giovanni", cat:"mine", loc:"Domusnovas, Iglesias", lat:39.3390, lng:8.6390,
+    wiki:"Su Mannau",
+    desc:"Mine mit einem der größten zugänglichen Höhlensysteme Sardiniens. Der Hauptstollen führt in eine gewaltige unterirdische Höhle. Teils touristisch erschlossen.",
+    facts:{"Verlassen":"1963","Rohstoff":"Blei","Besonderheit":"Riesenhöhle","Eintritt":"Führungen"} },
+
+  { id:42, name:"Villaggio Pescatori – Stintino", cat:"ghost", loc:"Stintino, Sassari", lat:40.9290, lng:8.2350,
+    wiki:"Stintino",
+    desc:"Altes Fischerquartier am Rand von Stintino, 1885 von vertriebenen Fischern aus Asinara gegründet. Niedrige Steinhütten, enge Gassen und alte Bootsschuppen – teils verlassen.",
+    facts:{"Gegründet":"1885","Verlassen":"Teils","Typ":"Fischerort","Ursprung":"Asinara-Fischer"} },
+
+  { id:43, name:"Ex Carcere di Sassari", cat:"other", loc:"Sassari, Sassari", lat:40.7255, lng:8.5590,
+    wiki:"Sassari",
+    desc:"Ehemalige Gefängnisanlage im Herzen von Sassari, nach Fertigstellung eines neuen Gefängnisses aufgegeben. Schwere Zellentrakte, ein verwilderter Innenhof und ein markanter Wachturm.",
+    facts:{"Typ":"Gefängnis","Zustand":"Verlassen","Lage":"Innenstadt","Zugang":"Gesperrt"} },
+
+  { id:44, name:"Verlassene Schaffarmen – Macomer", cat:"other", loc:"Macomer, Nuoro", lat:40.2710, lng:8.7730,
+    wiki:"Macomer",
+    desc:"Rund um den Nuraghe Santa Barbara verlassene Schaffarmen (Furriadroxius) aus dem 19. Jahrhundert. Trockenmauern, Schafpferche und kleine Steinhütten erzählen von nomadischer Hirtenkultur.",
+    facts:{"Typ":"Verlassene Farmen","Epoche":"19. Jh.","Zustand":"Ruine","Region":"Marghine"} },
+
+  { id:45, name:"Ex Colonia Estiva – Capoterra", cat:"other", loc:"Capoterra, Cagliari", lat:39.1770, lng:9.0850,
+    wiki:"Capoterra",
+    desc:"Verlassene Sommerkolonie für Kinder aus den 1950er Jahren südlich von Cagliari. Langgezogene Schlafsaal-Gebäude, ein Amphitheater und ein verwilderter Swimmingpool.",
+    facts:{"Typ":"Sommerkolonie","Dekade":"1950er","Zustand":"Verfallen","Lage":"Hügelland"} },
+
+  { id:46, name:"Miniera di Bindua", cat:"mine", loc:"Iglesias, Sulcis", lat:39.3060, lng:8.5510,
+    wiki:"Iglesias, Sardinia",
+    desc:"Verlassener Bergbaukomplex nahe Iglesias. Eindrucksvolle Laveria-Ruinen, Fördertürme und Stollenanlagen – weniger bekannt als Monteponi, aber mindestens genauso stimmungsvoll.",
+    facts:{"Verlassen":"1970er","Rohstoff":"Blei, Zink","Zustand":"Ruine","Bekanntheit":"Niedrig"} },
+
+  { id:47, name:"Ex Sanatorio Marino – Cagliari", cat:"other", loc:"Cagliari, Cagliari", lat:39.2050, lng:9.1060,
+    wiki:"Cagliari",
+    desc:"Verlassenes Meerklinikum auf einer kleinen Landzunge bei Cagliari. Breite Veranden für Freiluft-Liegebehandlung, hohe Räume und ein verfallener Garten direkt am Wasser.",
+    facts:{"Erbaut":"1920er","Typ":"Meeressanatorium","Zustand":"Verlassen","Lage":"Meeresnähe"} },
+
+  { id:48, name:"Tonnara di Sant'Antioco", cat:"other", loc:"Sant'Antioco, Sulcis", lat:39.0630, lng:8.4420,
+    wiki:"Sant'Antioco",
+    desc:"Historische Thunfischfanganlage auf der Insel Sant'Antioco. Große Lagerhallen, alte Salzungsbecken und Bootsschuppen. Der Thunfischfang hat auf der Insel eine über 2500-jährige Geschichte.",
+    facts:{"Verlassen":"1980er","Typ":"Tonnara","Insel":"Sant'Antioco","Zustand":"Teils erhalten"} },
+
+  { id:49, name:"Miniera di Gonnesa", cat:"mine", loc:"Gonnesa, Sulcis", lat:39.2640, lng:8.4680,
+    wiki:"Gonnesa",
+    desc:"Verlassene Kohle- und Bleimine bei Gonnesa. Förderschächte, rostige Förderkörbe und zerfallene Maschinenhäuser inmitten von Macchia-Landschaft. Teil des Bergbauerbes des Sulcis.",
+    facts:{"Verlassen":"1960er","Rohstoff":"Kohle, Blei","Region":"Sulcis","Zustand":"Ruine"} },
+
+  { id:50, name:"Ex Distilleria Arborea", cat:"factory", loc:"Arborea, Oristano", lat:39.7730, lng:8.5740,
+    wiki:"Arborea, Sardinia",
+    desc:"Verlassene Schnapsbrennerei aus der Gründungszeit der Mussolini-Musterkolonie Arborea in den 1920ern. Kupferkessel, alte Destillationsapparate und ein mächtiges Backsteingebäude.",
+    facts:{"Verlassen":"1970er","Erbaut":"1920er","Typ":"Brennerei","Stil":"Faschistisch"} },
+
+  // ── 51–80: Neue Einträge ──
+
+  { id:51, name:"Hotel Hermitage – Monte Tinnari", cat:"other", loc:"Trinità d'Agultu, Sassari", lat:40.9830, lng:8.9670,
+    wiki:"Trinità d'Agultu e Vignola",
+    desc:"Verlassenes Luxushotel auf dem Monte Tinnari, in den 1960ern vom sardischen Tourismusfonds ESIT erbaut und danach aufgegeben. Weitläufige Gebäudekomplexe mit Panoramablick auf die Gallurakuste – eines der bekanntesten verlassenen Hotels der Insel.",
+    facts:{"Erbaut":"1960er","Typ":"Luxushotel","Betreiber":"ESIT","Zustand":"Ruine"} },
+
+  { id:52, name:"Villaggio Turistico Portu Maga", cat:"other", loc:"Arbus, Costa Verde", lat:39.5480, lng:8.4720,
+    wiki:"Arbus",
+    desc:"Verlassenes Ferienresort an der wilden Costa Verde, Ende der 1980er erbaut und zuletzt von Valtur betrieben. 2007 endgültig aufgegeben. Bungalows, Poolanlage, Diskothek und ein Restaurant – alles überwuchert und dem Verfall preisgegeben.",
+    facts:{"Verlassen":"2007","Betreiber":"Valtur","Typ":"Ferienresort","Zustand":"Leerstand"} },
+
+  { id:53, name:"Villaggio Minerario Monte Narba", cat:"mine", loc:"San Vito, Cagliari", lat:39.4010, lng:9.4990,
+    wiki:"San Vito, Sardinia",
+    desc:"Verlassenes Bergarbeiterdorf nahe der Küste bei San Vito, 1864 gegründet. Einst eine selbstversorgende Gemeinschaft mit Krankenhaus, Schule und Werkstätten rund um die Villa Madama des Direktors. Blei- und Silberabbau bis ins späte 20. Jahrhundert.",
+    facts:{"Gegründet":"1864","Verlassen":"1980er","Rohstoff":"Blei, Silber","Zustand":"Ruine"} },
+
+  { id:54, name:"Laveria Seddas Moddizzis", cat:"mine", loc:"Gonnesa, Sulcis", lat:39.2720, lng:8.4760,
+    desc:"Erzaufbereitungsanlage der Ingurtosu-Mine, 1900 eröffnet und in den 1960ern stillgelegt. Erhaltene Laveria-Strukturen, Schienen und Werkzeuge inmitten von Macchia-Vegetation. Wander-Ziel für Industriegeschichte-Enthusiasten.",
+    wiki:"Gonnesa",
+    facts:{"Eröffnet":"1900","Verlassen":"1960er","Rohstoff":"Blei, Zink","Zugang":"Wanderweg"} },
+
+  { id:55, name:"Ex Base USAF – Monte Limbara", cat:"other", loc:"Tempio Pausania, Olbia-Tempio", lat:40.8770, lng:9.1640,
+    wiki:"Monte Limbara",
+    desc:"Verlassene US-Luftwaffenbasis auf dem Gipfel des Monte Limbara (1.300 m), 1966 in Betrieb genommen und 1993 mit Aufkommen der Satellitentelefonie abgeschaltet. Acht Gebäude: Unterkunft, Kantine, Kommunikationszentrum, Kraftwerk und Werkstätten.",
+    facts:{"Betrieb":"1966–1993","Typ":"USAF Troposcatter","Höhe":"1.300 m","Zustand":"Verlassen"} },
+
+  { id:56, name:"Ex Colonia Penale – Castiadas", cat:"other", loc:"Castiadas, Cagliari", lat:39.2340, lng:9.5140,
+    wiki:"Castiadas",
+    desc:"Riesige ehemalige Strafkolonie aus dem 19. Jahrhundert mit eigenem Krankenhaus, Apotheke und Postamt. Sechzehn Ortschaften verteilt über Küste und Hinterland. Heute teils zugänglich – ein einzigartiges Zeugnis sardischer Kolonialgeschichte.",
+    facts:{"Gegründet":"1875","Typ":"Strafkolonie","Zustand":"Teils erhalten","Eintritt":"Frei"} },
+
+  { id:57, name:"Ex Colonia Penale – Tramariglio", cat:"other", loc:"Alghero, Sassari", lat:40.5910, lng:8.2090,
+    wiki:"Porto Conte",
+    desc:"Verlassene Strafarbeitskolonie aus den 1930er Jahren im Naturpark Porto Conte bei Alghero. Stallungen, Wirtschaftsgebäude und Wohnhäuser stehen noch. Teile wurden zu einem Öko-Hostel umgebaut – die originalen Ruinen sind beeindruckend.",
+    facts:{"Erbaut":"1930er","Typ":"Strafkolonie","Region":"Porto Conte","Zustand":"Teils restauriert"} },
+
+  { id:58, name:"Asinara – Verlassenes Hochsicherheitsgefängnis", cat:"other", loc:"Asinara, Sassari", lat:41.0640, lng:8.2700,
+    wiki:"Asinara",
+    desc:"Auf der Insel Asinara befand sich bis 1997 eines der härtesten Hochsicherheitsgefängnisse Italiens, genutzt für Mafia-Bosse und RAF-Terroristen. Heute Nationalpark – die verlassenen Zellblöcke, Wachtürme und Anstaltsgebäude sind begehbar.",
+    facts:{"Betrieb":"1885–1997","Typ":"Hochsicherheitsgefängnis","Insassen":"Mafia, Terroristen","Zustand":"Nationalpark"} },
+
+  { id:59, name:"Colonia Penale Mamone", cat:"other", loc:"Onanì, Nuoro", lat:40.4610, lng:9.4520,
+    wiki:"Onanì",
+    desc:"Verlassene Strafkolonie im Inneren Sardiniens mit eigenem Dorf für das Personal – Schule, Postamt und Spielplatz. Bis in die 1980er bewohnt, heute geisterhaft leer. Isolierte Lage in wilder Barbagia-Landschaft.",
+    facts:{"Typ":"Strafkolonie","Verlassen":"1980er","Region":"Barbagia","Zustand":"Verlassen"} },
+
+  { id:60, name:"Hotel Smeraldo – Cala Gonone", cat:"other", loc:"Cala Gonone, Nuoro", lat:40.2840, lng:9.6270,
+    wiki:"Cala Gonone",
+    desc:"Verlassenes Hotel direkt an der malerischen Bucht von Cala Gonone. Mehrgeschossiger Bau mit Meerblick-Terrassen, Pool und einem verwilderten Hotelgarten – ein Kontrast zum beliebten Touristenort ringsum.",
+    facts:{"Typ":"Hotel","Lage":"Meeresnähe","Zustand":"Verlassen","Region":"Ogliastra"} },
+
+  { id:61, name:"Ex Ospedale Fratelli Corbu", cat:"other", loc:"Sassari, Sassari", lat:40.7290, lng:8.5560,
+    wiki:"Sassari",
+    desc:"Verlassenes Kinderkrankenhaus aus dem Jahr 1940, einst eine Exzellenz der sardischen Pädiatrie und Kinderchirurgie. Heute desolat verlassen – weitläufige Stationstrakte, ein alter OP-Saal und ein verwilderter Innenhof.",
+    facts:{"Gegründet":"1940","Typ":"Kinderkrankenhaus","Zustand":"Verlassen","Zugang":"Gesperrt"} },
+
+  { id:62, name:"Batteria Militare Capo d'Orso", cat:"other", loc:"Palau, Olbia-Tempio", lat:41.1760, lng:9.4010,
+    wiki:"Palau, Sardinia",
+    desc:"Küstenverteidigungsanlage vom Beginn des 20. Jahrhunderts auf den Klippen von Capo d'Orso. Betonbunker, Geschützstellungen und unterirdische Gänge – erbaut zur Verteidigung der Meerenge zwischen Sardinien und Korsika.",
+    facts:{"Epoche":"WW1/WW2","Typ":"Küstenbatterie","Lage":"Meeresklippe","Zustand":"Ruine"} },
+
+  { id:63, name:"Villaggio Arenas – Oridda", cat:"mine", loc:"Fluminimaggiore, Sulcis", lat:39.4500, lng:8.5440,
+    wiki:"Fluminimaggiore",
+    desc:"Tief im Wald von Oridda verstecktes Bergarbeiterdorf, das zur gleichnamigen Mine gehörte. Kaum erschlossen und selten besucht – verfallene Steinhäuser, zugewachsene Wege und der Wald als alleinige Zeugen.",
+    facts:{"Verlassen":"1960er","Typ":"Bergarbeiterdorf","Zugang":"Sehr schwer","Bekanntheit":"Extrem gering"} },
+
+  { id:64, name:"Ex Caserma Militare – Monti", cat:"other", loc:"Monti, Olbia-Tempio", lat:40.7960, lng:9.3510,
+    wiki:"Monti, Sardinia",
+    desc:"Verlassene Militärkasernen am Rand des kleinen Ortes Monti, praktisch zu Ruinen zerfallen. Schwer zugänglich wegen Gestrüpp und Brombeeren – ein unbeachtetes Relikt der sardischen Militärgeschichte.",
+    facts:{"Typ":"Militärkaserne","Zustand":"Ruine","Zugang":"Schwierig","Bekanntheit":"Niedrig"} },
+
+  { id:65, name:"Ex Albergo Mensa – Ingurtosu", cat:"other", loc:"Arbus, Costa Verde", lat:39.5580, lng:8.5780,
+    wiki:"Ingurtosu",
+    desc:"Verlassenes Arbeiterwohnheim und Speisesaal der Ingurtosu-Mine aus den 1930er Jahren, auf einem Hügel direkt gegenüber der Santa-Barbara-Kirche. Dreistöckiges Gebäude mit noch erkennbaren Zimmerfluren und dem einstigen Speisesaal.",
+    facts:{"Erbaut":"1930er","Verlassen":"1960er","Typ":"Arbeiterwohnheim","Zustand":"Ruine"} },
+
+  { id:66, name:"Albergo Sartori – Montevecchio", cat:"other", loc:"Guspini, Medio Campidano", lat:39.5590, lng:8.6860,
+    wiki:"Miniera di Montevecchio",
+    desc:"Verlassenes Hotel innerhalb des Minenkomplexes Montevecchio, benannt nach seinem Erbauer. Einst Unterkunft für Ingenieure und Besucher der Mine. Art-Déco-Fassade, verfallene Zimmer mit noch vorhandenen Möbeln und ein stimmungsvoller Salon.",
+    facts:{"Typ":"Minenhotel","Zustand":"Verlassen","Stil":"Art Déco","Eintritt":"Mit Führung"} },
+
+  { id:67, name:"Miniera di San Leone", cat:"mine", loc:"Assemini, Cagliari", lat:39.2890, lng:8.9720,
+    wiki:"Assemini",
+    desc:"Verlassene Mine nahe Cagliari und Capoterra – eine der am leichtesten erreichbaren Industrieruinen Sardiniens. Alte Schachtanlagen, verfallene Maschinenhäuser und überwucherte Abraumhalden direkt vor der Großstadt.",
+    facts:{"Verlassen":"1960er","Rohstoff":"Blei, Zink","Besonderheit":"Stadtnahe Lage","Zustand":"Ruine"} },
+
+  { id:68, name:"Stazione Radio Abbandonata – Decimomannu", cat:"other", loc:"Decimomannu, Cagliari", lat:39.3480, lng:8.9660,
+    wiki:"Decimomannu",
+    desc:"Verlassene Militär-Radiostation auf dem ehemaligen Stützpunktgelände. Riesige Richtantennen, Senderhallen und technische Bunker – überragt von verwitterten Masten, die einst Signale quer durchs Mittelmeer schickten.",
+    facts:{"Typ":"Militär-Radiostation","Epoche":"Kalter Krieg","Zustand":"Verlassen","Zugang":"Eingeschränkt"} },
+
+  { id:69, name:"Ex Ospedale Marino – Alghero Lido", cat:"other", loc:"Alghero, Sassari", lat:40.5480, lng:8.2790,
+    wiki:"Alghero",
+    desc:"Verlassenes Seebad-Krankenhaus aus dem Faschismus, gebaut zur Behandlung von Knochentuberkulose durch Meeresbäder und Sonnenlicht. Breite Kolonnaden, hohe Liegehallen und ein verwucherter Strandzugang.",
+    facts:{"Erbaut":"1930er","Typ":"Seebad-Krankenhaus","Krankheit":"Knochentuberkulose","Zustand":"Verlassen"} },
+
+  { id:70, name:"Villaggio Santa Barbara – Montevecchio", cat:"mine", loc:"Guspini, Medio Campidano", lat:39.5560, lng:8.6810,
+    wiki:"Miniera di Montevecchio",
+    desc:"Komplett erhaltenes Arbeiterdorf innerhalb des Montevecchio-Minenkomplexes. Kirche, Kino, Schule, Krankenhaus und Wohnhäuser für über 2.000 Bewohner – alles verlassen und eingefroren in den 1990er Jahren.",
+    facts:{"Verlassen":"1991","Bewohner":"2.000+","Komplex":"Montevecchio","Zustand":"Eingefroren"} },
+
+  { id:71, name:"Ex Tonnara di Portopaglietto", cat:"other", loc:"Bosa, Oristano", lat:40.2960, lng:8.4890,
+    wiki:"Bosa",
+    desc:"Alte Thunfisch-Fanganlage an der Bosaner Küste, heute verfallen. Charakteristische Lagerhallen, Netztrockner und Anlegestege – ein Zeugnis der traditionsreichen Thunfischjagd entlang der Westküste Sardiniens.",
+    facts:{"Verlassen":"1970er","Typ":"Tonnara","Region":"Oristano","Zustand":"Ruine"} },
+
+  { id:72, name:"Villa Abbandonata – Laconi", cat:"other", loc:"Laconi, Oristano", lat:39.8570, lng:8.9990,
+    wiki:"Laconi",
+    desc:"Verfallene herrschaftliche Villa aus dem 19. Jahrhundert am Rand des Parco Aymerich. Einstmals Sommerresidenz einer adligen Familie, heute von Wald und Efeu überwuchert. Prunkvolle Fassade, eingestürzte Decken und verwilderter Park.",
+    facts:{"Epoche":"19. Jh.","Typ":"Herrschaftsvilla","Zustand":"Verfallen","Lage":"Parkrand"} },
+
+  { id:73, name:"Ex Miniera Is Arenas", cat:"mine", loc:"Narbolia, Oristano", lat:39.9860, lng:8.5080,
+    wiki:"Narbolia",
+    desc:"Verlassene Goldmine in den Sanddünen von Is Arenas, einem der größten Küstendünensysteme Italiens. Alte Schurfstollen, verwitterte Hütten und rostige Gerätschaften verschwinden langsam im Sand.",
+    facts:{"Verlassen":"1970er","Rohstoff":"Gold","Besonderheit":"Dünenlandschaft","Zustand":"Verfallen"} },
+
+  { id:74, name:"Ex Centrale Elettrica – Flumendosa", cat:"factory", loc:"Villasalto, Cagliari", lat:39.4930, lng:9.3810,
+    wiki:"Villasalto",
+    desc:"Verlassenes Wasserkraftwerk am Flumendosa-Fluss aus den 1950er Jahren. Mächtige Turbinenhallen, alte Generatoren und ein Staudamm-Zuleitungssystem – ein imposantes Industriedenkmal in einsamer Berglandschaft.",
+    facts:{"Erbaut":"1950er","Typ":"Wasserkraftwerk","Zustand":"Verlassen","Region":"Sarrabus"} },
+
+  { id:75, name:"Caserma Umberto I – Iglesias", cat:"other", loc:"Iglesias, Sulcis", lat:39.3140, lng:8.5340,
+    wiki:"Iglesias, Sardinia",
+    desc:"Verlassene Königliche Kaserne aus dem späten 19. Jahrhundert im Herzen von Iglesias. Weitläufige Hofanlage, Stallungen, Mannschaftsräume und ein maroder Exerzierplatz – ein vergessenes urbanes Relikt der Savoyen-Zeit.",
+    facts:{"Erbaut":"1880er","Typ":"Königliche Kaserne","Zustand":"Verlassen","Lage":"Innenstadt"} },
+
+  { id:76, name:"Stazione Ferroviaria Abbandonata – Mandas", cat:"other", loc:"Mandas, Cagliari", lat:39.6560, lng:9.1270,
+    wiki:"Mandas",
+    desc:"Verlassener Bahnhof der historischen Schmalspurbahn (Trenino Verde) in Mandas. Alte Lokomotivschuppen, ein Wasserturm und verrostete Gleisanlagen – der Startpunkt der romantischen Bergbahn liegt großteils verlassen da.",
+    facts:{"Typ":"Bahnhof / Depot","Bahn":"Trenino Verde","Zustand":"Teils verlassen","Besonderheit":"Schmalspurbahn"} },
+
+  { id:77, name:"Ex Cementificio – Cagliari", cat:"factory", loc:"Cagliari, Cagliari", lat:39.2230, lng:9.1140,
+    wiki:"Cagliari",
+    desc:"Verlassenes Zementwerk am Stadtrand von Cagliari aus der Nachkriegszeit. Markante Silos, Rohrleitungen und Produktionshallen, von Graffiti übersät – ein Urbex-Klassiker in unmittelbarer Großstadtnähe.",
+    facts:{"Typ":"Zementwerk","Dekade":"1950er","Zustand":"Verlassen","Zugang":"Teils offen"} },
+
+  { id:78, name:"Miniera di Funtana Raminosa", cat:"mine", loc:"Gadoni, Nuoro", lat:39.9070, lng:9.1940,
+    wiki:"Gadoni",
+    desc:"Verlassene Kupfermine in den Bergen der Barbagia, eine der wenigen Kupferminen Sardiniens. Förderschächte, Aufbereitungsanlagen und ein verlassenes Bergarbeiterdorf in abgelegener Gebirgslandschaft.",
+    facts:{"Verlassen":"1980er","Rohstoff":"Kupfer","Besonderheit":"Einzige Kupfermine","Region":"Barbagia"} },
+
+  { id:79, name:"Ex Villaggio ENI – Metanopoli Sarda", cat:"other", loc:"Porto Torres, Sassari", lat:40.8380, lng:8.3850,
+    wiki:"Porto Torres",
+    desc:"Verlassene Werks-Wohnsiedlung der ENI-Petrochemie aus den 1960er Jahren. Einst Musterdorf für Mitarbeiter mit Schule, Sportplatz und Gemeinschaftseinrichtungen – heute leerstehend und dem Verfall überlassen.",
+    facts:{"Erbaut":"1960er","Typ":"Werkssiedlung","Betreiber":"ENI","Zustand":"Leerstand"} },
+
+  { id:80, name:"Ex Stabilimento Balneare – Quartu", cat:"other", loc:"Quartu Sant'Elena, Cagliari", lat:39.2290, lng:9.2230,
+    wiki:"Quartu Sant'Elena",
+    desc:"Verlassenes Badehaus aus den 1930er Jahren an der Küste bei Cagliari. Rationalistischer Bau mit großen Umkleidekabinen, Sonnenterrassen und einem verfallenen Kiosk – einst Treffpunkt der cagliaritanischen Gesellschaft.",
+    facts:{"Erbaut":"1930er","Typ":"Badehaus","Stil":"Rationalism","Zustand":"Verlassen"} }
+];
+
+// ── Sidebar ──
+const listEl = document.getElementById('place-list');
+let activeCardEl = null;
+let markersMap = {};
+
+places.forEach(p => {
+  const card = document.createElement('div');
+  card.className = 'place-card';
+  card.id = 'card-' + p.id;
+  const f = Object.entries(p.facts).slice(0, 2);
+  card.innerHTML =
+    `<span class="cat-badge cat-${p.cat}">${CAT_EMOJI[p.cat]} ${CAT_LABEL[p.cat]}</span>` +
+    `<h3>${p.name}</h3>` +
+    `<div class="loc">📍 ${p.loc}</div>` +
+    `<p>${p.desc.slice(0, 85)}…</p>` +
+    `<div class="tags">${f.map(([k,v]) => `<span class="tag">${k}: ${v}</span>`).join('')}</div>`;
+  card.addEventListener('click', () => selectPlace(p));
+  listEl.appendChild(card);
+});
+
+// ── Map ──
+const map = L.map('map', { center:[39.9,9.0], zoom:8, zoomControl:true, tap:true });
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  maxZoom:19
+}).addTo(map);
+
+// Zoom-Buttons auf Desktop unten rechts
+map.zoomControl.setPosition('bottomright');
+
+places.forEach(p => {
+  const color = CAT_COLORS[p.cat];
+  const icon = L.divIcon({
+    className:'',
+    html:`<div style="width:36px;height:36px;background:${color};border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid rgba(255,255,255,.35);display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.5)"><span style="transform:rotate(45deg);font-size:16px;display:block">${CAT_EMOJI[p.cat]}</span></div>`,
+    iconSize:[36,36], iconAnchor:[18,36], popupAnchor:[0,-38]
+  });
+  const marker = L.marker([p.lat,p.lng],{icon}).addTo(map)
+    .bindPopup(`<b>${p.name}</b><span>${p.loc}</span>`);
+  marker.on('click', () => selectPlace(p));
+  markersMap[p.id] = marker;
+});
+
+// ── Geolocation ──
+let locationMarker = null;
+let locationCircle = null;
+
+function locateMe() {
+  if (!navigator.geolocation) {
+    alert('Geolocation wird von diesem Browser nicht unterstützt.');
+    return;
+  }
+  const btn = document.getElementById('btn-locate');
+  btn.classList.add('locating');
+  btn.textContent = '⏳';
+
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      btn.classList.remove('locating');
+      btn.textContent = '📍';
+
+      const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+
+      // Genauigkeitskreis
+      if (locationCircle) locationCircle.remove();
+      locationCircle = L.circle([lat, lng], {
+        radius: accuracy,
+        color: '#4285f4',
+        fillColor: '#4285f4',
+        fillOpacity: 0.08,
+        weight: 1
+      }).addTo(map);
+
+      // Blauer Punkt
+      if (locationMarker) locationMarker.remove();
+      const myIcon = L.divIcon({
+        className:'',
+        html:`<div style="width:18px;height:18px;background:#4285f4;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px #4285f4,0 2px 8px rgba(0,0,0,.4)"></div>`,
+        iconSize:[18,18], iconAnchor:[9,9]
+      });
+      locationMarker = L.marker([lat, lng], { icon: myIcon, zIndexOffset:1000 })
+        .addTo(map)
+        .bindPopup('<b>📍 Mein Standort</b>');
+
+      map.flyTo([lat, lng], 13, { duration:1.5 });
+    },
+    err => {
+      btn.classList.remove('locating');
+      btn.textContent = '📍';
+      const msgs = {
+        1: 'Standort-Zugriff verweigert. Bitte in den iPhone-Einstellungen erlauben:\nEinstellungen → Safari → Standort → Erlauben',
+        2: 'Standort konnte nicht ermittelt werden.',
+        3: 'Zeitüberschreitung bei der Standortabfrage.'
+      };
+      alert(msgs[err.code] || 'Unbekannter Fehler.');
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+  );
+}
+
+// ── Photo loader ──
+function loadPhotos(wikiTitle, containerId) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  el.innerHTML =
+    `<div class="dp-photo-placeholder"><span>⏳</span>Lädt…</div>` +
+    `<div class="dp-photo-placeholder"><span>⏳</span>Lädt…</div>`;
+
+  const url = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(wikiTitle)}&prop=images&imlimit=10&format=json&origin=*`;
+  fetch(url)
+    .then(r => r.json())
+    .then(data => {
+      const page = Object.values(data.query.pages)[0];
+      const images = (page.images || [])
+        .map(i => i.title)
+        .filter(t => /\.(jpg|jpeg|png)$/i.test(t))
+        .filter(t => !/(flag|coat|logo|icon|map|locator|blank|shield|border|svg)/i.test(t))
+        .slice(0, 2);
+      if (!images.length) {
+        el.innerHTML = `<div class="dp-photo-placeholder"><span>📷</span>Kein Foto</div><div class="dp-photo-placeholder"><span>📷</span>Kein Foto</div>`;
+        return;
+      }
+      return fetch(`https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(images.join('|'))}&prop=imageinfo&iiprop=url&iiurlwidth=500&format=json&origin=*`)
+        .then(r => r.json())
+        .then(d => {
+          const urls = Object.values(d.query.pages)
+            .map(pg => pg.imageinfo?.[0]?.thumburl || pg.imageinfo?.[0]?.url)
+            .filter(Boolean).slice(0, 2);
+          el.innerHTML = '';
+          for (let i = 0; i < 2; i++) {
+            if (urls[i]) {
+              const img = document.createElement('img');
+              img.className = 'dp-photo';
+              img.src = urls[i];
+              img.alt = wikiTitle;
+              img.onerror = function(){ this.outerHTML = `<div class="dp-photo-placeholder"><span>📷</span>Kein Foto</div>`; };
+              el.appendChild(img);
+            } else {
+              el.innerHTML += `<div class="dp-photo-placeholder"><span>📷</span>Kein Foto</div>`;
+            }
+          }
+        });
+    })
+    .catch(() => {
+      el.innerHTML = `<div class="dp-photo-placeholder"><span>⚠️</span>Offline?</div><div class="dp-photo-placeholder"><span>⚠️</span>Offline?</div>`;
+    });
+}
+
+// ── Select ──
+function selectPlace(p) {
+  if (activeCardEl) activeCardEl.classList.remove('active');
+  activeCardEl = document.getElementById('card-' + p.id);
+  activeCardEl.classList.add('active');
+  activeCardEl.scrollIntoView({ behavior:'smooth', block:'nearest' });
+
+  map.flyTo([p.lat, p.lng], 13, { duration:1.2 });
+  markersMap[p.id].openPopup();
+
+  document.getElementById('dp-cat').textContent  = CAT_EMOJI[p.cat] + '  ' + CAT_LABEL[p.cat];
+  document.getElementById('dp-cat').style.color  = CAT_COLORS[p.cat];
+  document.getElementById('dp-name').textContent = p.name;
+  document.getElementById('dp-loc').textContent  = '📍 ' + p.loc;
+  document.getElementById('dp-desc').textContent = p.desc;
+  document.getElementById('dp-facts').innerHTML  =
+    Object.entries(p.facts).map(([k,v]) =>
+      `<div class="fact-box"><div class="fact-label">${k}</div><div class="fact-val">${v}</div></div>`
+    ).join('');
+  document.getElementById('dp-coords').textContent =
+    `Koordinaten: ${p.lat.toFixed(4)}°N, ${p.lng.toFixed(4)}°E`;
+  document.getElementById('dp-gmaps').href =
+    `https://www.google.com/maps?q=${p.lat},${p.lng}&z=15`;
+
+  const detail = document.getElementById('detail');
+  detail.classList.add('show');
+  detail.scrollTop = 0;
+
+  loadPhotos(p.wiki, 'dp-photos');
+}
+
+function closeDetail() {
+  document.getElementById('detail').classList.remove('show');
+  if (activeCardEl) { activeCardEl.classList.remove('active'); activeCardEl = null; }
+}
+</script>
+</body>
+</html>
